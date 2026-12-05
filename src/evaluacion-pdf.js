@@ -207,12 +207,8 @@ function hoja(doc, empresa, g, e) {
   rotulo(doc, 'Constancia de realización en la plataforma', M + 12, y + 9, 300);
   escribir(doc, `Aceptado por el evaluado: "${DECLARACION}"`, M + 12, y + 21, W - 24, { tam: 8.5 });
   const sesion = g.hora_inicio ? `${diaTexto(g.fecha)} · ${g.hora_inicio} a ${g.hora_fin}` : diaTexto(g.fecha);
-  [['Sesión de evaluación', sesion, 108], ['Abierta', momento(c.inicio), 118], ['Enviada y firmada', momento(e.fecha), 118]]
-    .reduce((x, [campo, valor, ancho]) => {
-      rotulo(doc, campo, x, y + 40, ancho - 4);
-      escribir(doc, valor, x, y + 51, ancho - 4, { tam: 8 });
-      return x + ancho;
-    }, M + 12);
+  rotulo(doc, 'Sesión de evaluación', M + 12, y + 40, 200);
+  escribir(doc, sesion, M + 12, y + 51, 200, { tam: 8.5 });
   rotulo(doc, 'Código de verificación', M + W - 150, y + 40, 138, { align: 'right' });
   escribir(doc, c.codigo, M + W - 150, y + 50, 138, { tam: 11, fuente: 'Courier-Bold', color: COLOR.azul, align: 'right' });
   escribir(doc, `Ingreso con el documento ${e.documento}  ·  ${c.dispositivo}${c.revisor ? `  ·  Respuestas abiertas revisadas por ${c.revisor} el ${dia(c.revisado)}` : ''}`, M + 12, y + 65, W - 24,
