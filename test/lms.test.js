@@ -226,4 +226,16 @@ test('flujo completo del LMS', { skip: !URL_BASE && 'define TEST_URL' }, async (
   assert.equal((await admin(`/admin/programaciones/${progVariada.id}`, 'DELETE')).estado, 400, 'sin confirmar no elimina');
   assert.equal((await admin(`/admin/programaciones/${progVariada.id}?confirmar=1`, 'DELETE')).estado, 200, 'confirmado elimina');
   assert.equal((await admin(`/admin/capacitaciones/${capVariada.id}`, 'DELETE')).estado, 200);
+
+  // Mismo documento en varias empresas y eliminación de empleados
+  const nuevoE = (emp, cargo) => admin('/admin/empleados', 'POST', { documento: '7001', nombre: 'Multi Prueba', empresas: [{ id: emp, cargo }] });
+  assert.equal((await nuevoE(iv, 'Auxiliar')).estado, 200);
+  const segundo = await nuevoE(perla, 'Jefe');
+  assert.equal(segundo.estado, 200); assert.equal(segundo.datos.existente, true);
+  const multi = (await admin('/admin/empleados')).datos.find((x) => x.documento === '7001');
+  assert.equal(multi.empresas.length, 2);
+  assert.equal((await admin(`/admin/empleados/${multi.id}`, 'DELETE')).estado, 200, 'sin registros se elimina');
+  const ana2 = (await admin('/admin/empleados')).datos.find((x) => x.documento === '1001');
+  assert.equal((await admin(`/admin/empleados/${ana2.id}`, 'DELETE')).estado, 400, 'con registros pide confirmar');
+  assert.equal((await admin(`/admin/empleados/${ana2.id}?confirmar=1`, 'DELETE')).estado, 200);
 });

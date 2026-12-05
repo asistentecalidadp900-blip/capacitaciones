@@ -311,7 +311,15 @@ async function verEmpleados(cuerpo, recargar) {
       tabla(['Documento', 'Nombre', 'Empresas y cargo', ''], visibles.map((p) => [
         p.documento, h('div', {}, p.nombre, !p.activo && h('div', { className: 'suave' }, 'Inactivo')),
         h('div', {}, p.empresas.map((e) => h('div', {}, `${e.nombre}${e.cargo ? ` — ${e.cargo}` : ''}`))),
-        boton('Editar', () => editarEmpleado(p, empresas, recargar), 'chico'),
+        h('div', { className: 'acciones' }, boton('Editar', () => editarEmpleado(p, empresas, recargar), 'chico'),
+          boton('Eliminar', async () => {
+            const r = await api(`/admin/empleados/${p.id}`, 'DELETE').catch((e) => e);
+            if (!(r instanceof Error)) { avisar('Empleado eliminado'); recargar(); return; }
+            if (!/confirma/.test(r.message)) throw r;
+            if (!confirm(`${p.nombre} tiene capacitaciones registradas. Si lo eliminas se pierden también sus calificaciones y firmas. Si solo quieres que no se le convoque más, mejor edítalo y desmarca "Empleado activo". ¿Eliminarlo de todos modos?`)) return;
+            await api(`/admin/empleados/${p.id}?confirmar=1`, 'DELETE');
+            avisar('Empleado eliminado'); recargar();
+          }, 'chico')),
       ])));
   };
   buscar.addEventListener('input', pintar);
@@ -338,11 +346,11 @@ function editarEmpleado(p, empresas, recargar) {
     p && activo.el,
     h('fieldset', {}, h('legend', {}, 'Empresas (puede marcar varias)'), filas.map((f) => f.el)),
   ], 'Guardar', async () => {
-    await api(p ? `/admin/empleados/${p.id}` : '/admin/empleados', p ? 'PUT' : 'POST', {
+    const r = await api(p ? `/admin/empleados/${p.id}` : '/admin/empleados', p ? 'PUT' : 'POST', {
       documento: documento.value, nombre: nombre.value, activo: activo.c.checked,
       empresas: filas.filter((f) => f.m.c.checked).map((f) => ({ id: f.id, cargo: f.cargo.value })),
     });
-    d.close(); avisar('Cambios guardados'); recargar();
+    d.close(); avisar(r.existente ? 'Ese documento ya existía: se agregó a las empresas marcadas' : 'Cambios guardados'); recargar();
   }));
 }
 

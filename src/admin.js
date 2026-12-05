@@ -122,9 +122,29 @@ async function guardarEmpresas(c, empleadoId, empresas) {
 }
 r.post('/empleados', async (req, res) => {
   const d = datosEmpleado(req.body);
+  let existente = false;
   await tx(async (c) => {
-    const [{ id }] = await c('INSERT INTO empleados (documento,nombre) VALUES ($1,$2) RETURNING id', [d.documento, d.nombre]);
-    await guardarEmpresas(c, id, d.empresas);
+    let [fila] = await c('SELECT id FROM empleados WHERE documento=$1 FOR UPDATE', [d.documento]);
+    existente = !!fila;
+    // Si el documento ya existe, la persona se agrega a las empresas nuevas sin tocar las que ya tenía
+    if (!fila) [fila] = await c('INSERT INTO empleados (documento,nombre) VALUES ($1,$2) RETURNING id', [d.documento, d.nombre]);
+    for (const e of d.empresas) {
+      await c(`INSERT INTO empleado_empresa (empleado_id,empresa_id,cargo) VALUES ($1,$2,$3)
+        ON CONFLICT (empleado_id,empresa_id) DO UPDATE SET cargo=excluded.cargo`, [fila.id, e.id, e.cargo]);
+    }
+  });
+  res.json({ ok: true, existente });
+});
+// Con participaciones exige ?confirmar=1: se borran también sus calificaciones
+r.delete('/empleados/:id', async (req, res) => {
+  const id = entero(req.params.id);
+  await tx(async (c) => {
+    const [p] = await c('SELECT id FROM empleados WHERE id=$1 FOR UPDATE', [id]);
+    exigir(p, 'Empleado no encontrado', 404);
+    const [{ total }] = await c('SELECT count(*)::int AS total FROM participantes WHERE empleado_id=$1', [id]);
+    exigir(!total || req.query.confirmar === '1', 'Este empleado tiene capacitaciones registradas: confirma para eliminarlo');
+    await c('DELETE FROM participantes WHERE empleado_id=$1', [id]);
+    await c('DELETE FROM empleados WHERE id=$1', [id]);
   });
   res.json({ ok: true });
 });
