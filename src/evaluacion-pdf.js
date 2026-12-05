@@ -17,6 +17,7 @@ const momento = (d) => (d ? new Intl.DateTimeFormat('es-CO', { timeZone: 'Americ
   year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }).format(d) : '—');
 const dia = (d) => (d ? new Intl.DateTimeFormat('es-CO', {
   timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric' }).format(d) : '—');
+const diaTexto = (s) => (s ? s.split('-').reverse().join('/') : '—');
 const archivo = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 90);
 
 function rotulo(doc, texto, x, y, w, opciones = {}) {
@@ -31,30 +32,37 @@ function escribir(doc, texto, x, y, w, { tam = 10, fuente = 'Helvetica', color =
 function encabezado(doc, empresa) {
   doc.rect(0, 0, 612, 8).fill(COLOR.azul);
   doc.rect(0, 8, 612, 2).fill(COLOR.acento);
-  const y = 28, alto = 76;
+  const y = 28, DER = 176, IZQ = 118;
+  // El código, la versión y la vigencia ocupan las líneas que necesiten: nunca se recortan
+  const campos = [['Código', empresa.formato_codigo], ['Versión', empresa.formato_version], ['Vigencia', empresa.formato_vigencia]]
+    .map(([campo, valor]) => ({ campo, valor: valor || '—' }));
+  const anchoValor = DER - 66;
+  let alturas = 0;
+  campos.forEach((c) => { c.alto = Math.max(11, altoTexto(doc, c.valor, anchoValor, 8.5)) + 8; alturas += c.alto; });
+  const alto = Math.max(76, alturas + 16);
   doc.roundedRect(M, y, W, alto, 6).lineWidth(0.8).stroke(COLOR.linea);
-  doc.moveTo(M + 118, y + 12).lineTo(M + 118, y + alto - 12).stroke(COLOR.linea);
-  doc.moveTo(M + W - 128, y + 12).lineTo(M + W - 128, y + alto - 12).stroke(COLOR.linea);
+  doc.moveTo(M + IZQ, y + 12).lineTo(M + IZQ, y + alto - 12).stroke(COLOR.linea);
+  doc.moveTo(M + W - DER, y + 12).lineTo(M + W - DER, y + alto - 12).stroke(COLOR.linea);
   const nombre = `${empresa.tipo} ${empresa.nombre}`;
   if (empresa.logo) {
-    doc.image(empresa.logo, M + 10, y + 8, { fit: [98, alto - 16], align: 'center', valign: 'center' });
+    doc.image(empresa.logo, M + 10, y + 8, { fit: [IZQ - 20, alto - 16], align: 'center', valign: 'center' });
   } else {
-    const h = altoTexto(doc, nombre, 98, 11, 'Helvetica-Bold');
-    escribir(doc, nombre, M + 10, y + (alto - h) / 2, 98, { tam: 11, fuente: 'Helvetica-Bold', color: COLOR.azul, align: 'center' });
+    const h = altoTexto(doc, nombre, IZQ - 20, 11, 'Helvetica-Bold');
+    escribir(doc, nombre, M + 10, y + (alto - h) / 2, IZQ - 20, { tam: 11, fuente: 'Helvetica-Bold', color: COLOR.azul, align: 'center' });
   }
-  const centro = W - 246 - 16;
-  escribir(doc, 'EVALUACIÓN DE LA EFICACIA\nDE LA FORMACIÓN', M + 126, y + 18, centro,
+  const centro = W - IZQ - DER - 16;
+  escribir(doc, 'EVALUACIÓN DE LA EFICACIA\nDE LA FORMACIÓN', M + IZQ + 8, y + alto / 2 - 24, centro,
     { tam: 13, fuente: 'Helvetica-Bold', color: COLOR.azul, align: 'center', lineGap: 2 });
   // Sin logo, el nombre ya aparece a la izquierda: aquí solo va el NIT
   const pie = [empresa.logo && nombre, empresa.nit && `NIT ${empresa.nit}`].filter(Boolean).join('  ·  ');
-  escribir(doc, pie, M + 126, y + 55, centro,
+  escribir(doc, pie, M + IZQ + 8, y + alto / 2 + 14, centro,
     { tam: 8, color: COLOR.gris, align: 'center', height: 10, ellipsis: true });
-  [['Código', empresa.formato_codigo], ['Versión', empresa.formato_version], ['Vigencia', empresa.formato_vigencia]]
-    .forEach(([campo, valor], i) => {
-      const yy = y + 14 + i * 19;
-      rotulo(doc, campo, M + W - 116, yy + 2, 44);
-      escribir(doc, valor || '—', M + W - 70, yy, 64, { tam: 8.5, height: 11, ellipsis: true });
-    });
+  let yy = y + (alto - alturas) / 2 + 2;
+  for (const c of campos) {
+    rotulo(doc, c.campo, M + W - DER + 12, yy + 2, 44);
+    escribir(doc, c.valor, M + W - DER + 58, yy, anchoValor, { tam: 8.5 });
+    yy += c.alto;
+  }
   return y + alto + 16;
 }
 
@@ -135,7 +143,7 @@ function hoja(doc, empresa, g, e) {
   };
   y = datos(doc, y, [
     [['Evaluado', e.nombre, 0.66], ['Documento', e.documento, 0.34]],
-    [['Cargo', e.cargo || '—', 0.66], ['Fecha', dia(e.fecha), 0.34]],
+    [['Cargo', e.cargo || '—', 0.66], ['Fecha', diaTexto(g.fecha), 0.34]],
     [['Tema', g.titulo, 0.66], ['Evaluador', g.instructor, 0.34]],
   ]);
   y = calificacion(doc, y, e, g);
@@ -179,6 +187,9 @@ function hoja(doc, empresa, g, e) {
   }
   const mitad = (W - 20) / 2;
   if (e.constancia) firmaDibujada(doc, e.constancia.firma, M + 10, y, mitad - 20, 62);
+  if (g.firmaEvaluador) {
+    try { doc.image(g.firmaEvaluador, M + mitad + 30, y, { fit: [mitad - 20, 62], align: 'center', valign: 'bottom' }); } catch { /* imagen no legible: queda la línea */ }
+  }
   y += 66;
   for (const [x, tituloFirma, linea1, linea2] of [
     [M, 'Firma del evaluado', e.nombre, `Documento ${e.documento}`],
@@ -195,12 +206,15 @@ function hoja(doc, empresa, g, e) {
   doc.roundedRect(M, y, W, 78, 6).lineWidth(0.8).fillAndStroke(COLOR.fondo, COLOR.linea);
   rotulo(doc, 'Constancia de realización en la plataforma', M + 12, y + 9, 300);
   escribir(doc, `Aceptado por el evaluado: "${DECLARACION}"`, M + 12, y + 21, W - 24, { tam: 8.5 });
-  [['Evaluación abierta', momento(c.inicio)], ['Enviada y firmada', momento(e.fecha)]].forEach(([campo, valor], i) => {
-    rotulo(doc, campo, M + 12 + i * 150, y + 40, 140);
-    escribir(doc, valor, M + 12 + i * 150, y + 51, 145, { tam: 8.5 });
-  });
-  rotulo(doc, 'Código de verificación', M + W - 190, y + 40, 178, { align: 'right' });
-  escribir(doc, c.codigo, M + W - 190, y + 50, 178, { tam: 11, fuente: 'Courier-Bold', color: COLOR.azul, align: 'right' });
+  const sesion = g.hora_inicio ? `${diaTexto(g.fecha)} · ${g.hora_inicio} a ${g.hora_fin}` : diaTexto(g.fecha);
+  [['Sesión de evaluación', sesion, 108], ['Abierta', momento(c.inicio), 118], ['Enviada y firmada', momento(e.fecha), 118]]
+    .reduce((x, [campo, valor, ancho]) => {
+      rotulo(doc, campo, x, y + 40, ancho - 4);
+      escribir(doc, valor, x, y + 51, ancho - 4, { tam: 8 });
+      return x + ancho;
+    }, M + 12);
+  rotulo(doc, 'Código de verificación', M + W - 150, y + 40, 138, { align: 'right' });
+  escribir(doc, c.codigo, M + W - 150, y + 50, 138, { tam: 11, fuente: 'Courier-Bold', color: COLOR.azul, align: 'right' });
   escribir(doc, `Ingreso con el documento ${e.documento}  ·  ${c.dispositivo}${c.revisor ? `  ·  Respuestas abiertas revisadas por ${c.revisor} el ${dia(c.revisado)}` : ''}`, M + 12, y + 65, W - 24,
     { tam: 7.5, color: COLOR.gris, height: 9, ellipsis: true });
 }
@@ -234,7 +248,13 @@ function generar(empresa, g, evaluados) {
 }
 
 async function descargar(res, programacionId, empresaId, participanteId) {
-  const [g] = await q('SELECT * FROM programaciones WHERE id=$1', [programacionId]);
+  const [g] = await q(`SELECT *, to_char(hora_inicio,'HH24:MI') AS hora_inicio, to_char(hora_fin,'HH24:MI') AS hora_fin
+    FROM programaciones WHERE id=$1`, [programacionId]);
+  if (g) {
+    const [ev] = await q('SELECT firma_img FROM admins WHERE id=$1 OR ($1::int IS NULL AND nombre=$2) ORDER BY (id=$1) DESC NULLS LAST LIMIT 1',
+      [g.evaluador_id, g.instructor]);
+    g.firmaEvaluador = ev?.firma_img || null;
+  }
   const [empresa] = await q(`SELECT e.* FROM empresas e JOIN programacion_empresas pe ON pe.empresa_id = e.id
     WHERE pe.programacion_id=$1 AND e.id=$2`, [programacionId, empresaId]);
   exigir(g && empresa, 'No hay registro para esa empresa', 404);

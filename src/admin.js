@@ -10,7 +10,7 @@ const r = express.Router();
 
 // ---------- Evaluadores (administradores) ----------
 r.get('/evaluadores', async (req, res) => {
-  const filas = await q('SELECT id, usuario, nombre, activo FROM admins ORDER BY nombre');
+  const filas = await q('SELECT id, usuario, nombre, activo, firma_img IS NOT NULL AS tiene_firma FROM admins ORDER BY nombre');
   res.json(filas.map((f) => ({ ...f, yo: f.id === req.usuario.id })));
 });
 function datosEvaluador(b, claveObligatoria) {
@@ -37,9 +37,12 @@ r.put('/evaluadores/:id', async (req, res) => {
   exigir(!propio || activo, 'No puedes desactivar tu propio usuario');
   exigir(!propio || !d.clave, 'Cambia tu contraseña con el botón "Cambiar contraseña"');
   const hash = d.clave ? await bcrypt.hash(d.clave, 10) : null;
+  const firma = datosLogo(req.body.firma, 'archivo de la firma');
+  const quitar = req.body.quitar_firma === true;
   const filas = await q(`UPDATE admins SET usuario=$1, nombre=$2, activo=$3, clave_hash=coalesce($4, clave_hash),
-      sesion_version = sesion_version + CASE WHEN $4::text IS NULL THEN 0 ELSE 1 END
-    WHERE id=$5 RETURNING id`, [d.usuario, d.nombre, activo, hash, id]);
+      sesion_version = sesion_version + CASE WHEN $4::text IS NULL THEN 0 ELSE 1 END,
+      firma_img = CASE WHEN $6 THEN NULL ELSE coalesce($7, firma_img) END
+    WHERE id=$5 RETURNING id`, [d.usuario, d.nombre, activo, hash, id, quitar, firma]);
   exigir(filas.length, 'Evaluador no encontrado', 404);
   res.json({ ok: true });
 });
@@ -61,11 +64,11 @@ function datosEmpresa(b) {
   return d;
 }
 // El navegador envía el logo como PNG en base64; null significa "no cambiar"
-function datosLogo(base64) {
+function datosLogo(base64, que = 'logo') {
   if (!base64) return null;
   const logo = Buffer.from(String(base64), 'base64');
   exigir(logo.length > 24 && logo.length < 700000 && logo.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
-    && logo.readUInt32BE(16) > 0 && logo.readUInt32BE(20) > 0, 'El logo no es válido o es muy pesado');
+    && logo.readUInt32BE(16) > 0 && logo.readUInt32BE(20) > 0, `El ${que} no es válido o es muy pesado`);
   return logo;
 }
 async function aplicarATodas(b) {
@@ -225,6 +228,13 @@ r.put('/capacitaciones/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+// Las programaciones guardan su propia copia: borrar la plantilla no afecta los registros
+r.delete('/capacitaciones/:id', async (req, res) => {
+  const filas = await q('DELETE FROM capacitaciones WHERE id=$1 RETURNING id', [entero(req.params.id)]);
+  exigir(filas.length, 'Capacitación no encontrada', 404);
+  res.json({ ok: true });
+});
+
 // ---------- Programaciones y calificaciones ----------
 async function agregarParticipantes(c, programacionId) {
   await c(`INSERT INTO participantes (programacion_id, empleado_id)
@@ -241,7 +251,8 @@ async function agregarParticipantes(c, programacionId) {
 }
 
 r.get('/programaciones', async (req, res) => {
-  res.json(await q(`SELECT g.id, g.titulo, g.fecha, g.fecha_limite, g.instructor, g.modalidad, g.cerrada, g.nota_minima,
+  res.json(await q(`SELECT g.id, g.titulo, g.fecha, g.fecha_limite, g.instructor, g.evaluador_id, g.duracion_horas,
+      to_char(g.hora_inicio,'HH24:MI') AS hora_inicio, to_char(g.hora_fin,'HH24:MI') AS hora_fin, g.modalidad, g.cerrada, g.nota_minima,
       (SELECT json_agg(json_build_object('id', e.id, 'nombre', e.tipo || ' ' || e.nombre) ORDER BY e.tipo, e.nombre)
         FROM programacion_empresas pe JOIN empresas e ON e.id = pe.empresa_id WHERE pe.programacion_id = g.id) AS empresas,
       (SELECT count(*)::int FROM participantes WHERE programacion_id = g.id) AS total,
@@ -250,22 +261,31 @@ r.get('/programaciones', async (req, res) => {
     FROM programaciones g ORDER BY g.fecha DESC, g.id DESC`));
 });
 
+// Horario de la sesión de evaluación (lo declara el evaluador): ambas horas o ninguna
+function datosHoras(b) {
+  const ini = texto(b.hora_inicio, 5), fin = texto(b.hora_fin, 5);
+  const hora = /^([01]\d|2[0-3]):[0-5]\d$/;
+  exigir((!ini && !fin) || (hora.test(ini) && hora.test(fin)), 'Escribe la hora de inicio y la de fin');
+  exigir(!ini || fin > ini, 'La hora final debe ser posterior a la de inicio');
+  return [ini || null, fin || null];
+}
 r.post('/programaciones', async (req, res) => {
   const b = req.body;
   const capacitacion = entero(b.capacitacion_id, 'capacitación');
   exigir(esFecha(b.fecha) && esFecha(b.fecha_limite), 'Revisa las fechas');
   exigir(b.fecha_limite >= b.fecha, 'La fecha límite no puede ser anterior a la fecha de la capacitación');
-  const [evaluador] = await q('SELECT nombre FROM admins WHERE id=$1 AND activo', [entero(b.evaluador_id, 'evaluador')]);
+  const horas = datosHoras(b);
+  const [evaluador] = await q('SELECT id, nombre FROM admins WHERE id=$1 AND activo', [entero(b.evaluador_id, 'evaluador')]);
   exigir(evaluador, 'Selecciona un evaluador activo');
   exigir(['Virtual', 'Presencial', 'Mixta'].includes(b.modalidad), 'Modalidad no válida');
   exigir(Array.isArray(b.empresas) && b.empresas.length, 'Selecciona al menos una empresa');
   const empresas = [...new Set(b.empresas.map((e) => entero(e, 'empresa')))];
   await tx(async (c) => {
     const [g] = await c(`INSERT INTO programaciones (capacitacion_id,titulo,objetivo,contenido,material_url,
-        duracion_horas,nota_minima,intentos_max,preguntas,fecha,fecha_limite,instructor,modalidad)
-      SELECT id,titulo,objetivo,contenido,material_url,duracion_horas,nota_minima,intentos_max,preguntas,$2,$3,$4,$5
+        duracion_horas,nota_minima,intentos_max,preguntas,fecha,fecha_limite,instructor,modalidad,hora_inicio,hora_fin,evaluador_id)
+      SELECT id,titulo,objetivo,contenido,material_url,duracion_horas,nota_minima,intentos_max,preguntas,$2,$3,$4,$5,$6,$7,$8
       FROM capacitaciones WHERE id=$1 RETURNING id`,
-    [capacitacion, b.fecha, b.fecha_limite, evaluador.nombre, b.modalidad]);
+    [capacitacion, b.fecha, b.fecha_limite, evaluador.nombre, b.modalidad, horas[0], horas[1], evaluador.id]);
     exigir(g, 'Capacitación no encontrada', 404);
     for (const e of empresas) await c('INSERT INTO programacion_empresas VALUES ($1,$2)', [g.id, e]);
     await agregarParticipantes(c, g.id);
@@ -307,7 +327,26 @@ r.post('/programaciones/:id/estado', async (req, res) => {
   res.json({ ok: true });
 });
 
-// Solo se puede eliminar si nadie ha sido calificado: los registros calificados son evidencia
+// Editar datos de la sesión (también si ya hay calificados). Las preguntas no cambian: las respuestas guardadas dependen de ellas.
+r.put('/programaciones/:id', async (req, res) => {
+  const b = req.body;
+  exigir(esFecha(b.fecha) && esFecha(b.fecha_limite), 'Revisa las fechas');
+  exigir(b.fecha_limite >= b.fecha, 'La fecha límite no puede ser anterior a la fecha de la capacitación');
+  exigir(['Virtual', 'Presencial', 'Mixta'].includes(b.modalidad), 'Modalidad no válida');
+  const minima = Number(b.nota_minima);
+  exigir(Number.isInteger(minima) && minima >= 0 && minima <= 100, 'La nota mínima va de 0 a 100');
+  exigir(texto(b.titulo), 'Escribe el título');
+  const horas = datosHoras(b);
+  const [evaluador] = await q('SELECT id, nombre FROM admins WHERE id=$1', [entero(b.evaluador_id, 'evaluador')]);
+  exigir(evaluador, 'Selecciona un evaluador');
+  const filas = await q(`UPDATE programaciones SET titulo=$1, fecha=$2, fecha_limite=$3, modalidad=$4, nota_minima=$5,
+      hora_inicio=$6, hora_fin=$7, instructor=$8, evaluador_id=$9 WHERE id=$10 RETURNING id`,
+  [texto(b.titulo), b.fecha, b.fecha_limite, b.modalidad, minima, horas[0], horas[1], evaluador.nombre, evaluador.id, entero(req.params.id)]);
+  exigir(filas.length, 'Programación no encontrada', 404);
+  res.json({ ok: true });
+});
+
+// Con calificados exige ?confirmar=1: el registro se pierde por completo
 r.delete('/programaciones/:id', async (req, res) => {
   const id = entero(req.params.id);
   await tx(async (c) => {
@@ -316,7 +355,7 @@ r.delete('/programaciones/:id', async (req, res) => {
     await c('SELECT id FROM participantes WHERE programacion_id=$1 FOR UPDATE', [id]);
     const [{ calificados }] = await c(`SELECT count(*)::int AS calificados FROM participantes
       WHERE programacion_id=$1 AND (nota IS NOT NULL OR intentos > 0)`, [id]);
-    exigir(!calificados, 'No se puede eliminar: ya tiene empleados calificados. Puedes cerrarla.');
+    exigir(!calificados || req.query.confirmar === '1', 'Esta programación tiene empleados calificados: confirma para eliminarla');
     await c('DELETE FROM programaciones WHERE id=$1', [id]);
   });
   res.json({ ok: true });

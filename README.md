@@ -65,6 +65,14 @@ Todas las preguntas pesan igual. Si hay abiertas o dibujos, el intento queda "En
 
 Es el material que el empleado lee antes del examen: conceptos, pasos del procedimiento, ejemplos y puntos clave. Las preguntas deben salir de ese texto. Si el material es un video o una presentación, se pone el enlace en "Enlace del material".
 
+## Fechas, editar y eliminar
+
+- La **fecha de la capacitación** (y el horario opcional de inicio y fin que digita el evaluador) es la que aparece en el PDF, en "Fecha" y en "Sesión de evaluación".
+- La constancia también muestra la hora real en que la persona abrió y envió la evaluación en la plataforma; ese dato no se modifica.
+- Una programación se puede **editar** (fecha, horario, evaluador, modalidad, nota mínima) aunque ya tenga calificados. Las preguntas no cambian.
+- Se puede **eliminar** también con calificados; pide confirmación porque se pierden sus registros.
+- La **firma del evaluador** se sube en Evaluadores > Editar y sale en el PDF.
+
 ## Reglas de calificación
 
 - Nota de 0 a 100. La mínima (80 por defecto) y los intentos (3) se definen en cada capacitación.

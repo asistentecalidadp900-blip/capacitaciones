@@ -206,4 +206,24 @@ test('flujo completo del LMS', { skip: !URL_BASE && 'define TEST_URL' }, async (
   const pdfVariado = await admin(`/admin/programaciones/${progVariada.id}/evaluaciones.pdf?empresa=${perla}`);
   assert.equal(pdfVariado.estado, 200);
   fs.writeFileSync('/tmp/salidas/variada.pdf', pdfVariado.datos);
+
+  // Editar y eliminar programaciones ya calificadas; horario y firma del evaluador
+  const pngFirma = fs.readFileSync(__dirname + '/../logos/inteligencia-vial.png').toString('base64');
+  const yoEv = (await admin('/admin/evaluadores')).datos.find((x) => x.yo);
+  assert.equal((await admin(`/admin/evaluadores/${yoEv.id}`, 'PUT', { nombre: yoEv.nombre, usuario: yoEv.usuario, activo: true, firma: 'AAAA' })).estado, 400, 'firma no válida');
+  assert.equal((await admin(`/admin/evaluadores/${yoEv.id}`, 'PUT', { nombre: yoEv.nombre, usuario: yoEv.usuario, activo: true, firma: pngFirma })).estado, 200);
+  assert.equal((await admin('/admin/evaluadores')).datos.find((x) => x.yo).tiene_firma, true);
+  const edit = { titulo: 'Todos los tipos (editada)', fecha: '2026-11-20', fecha_limite: '2026-12-31', modalidad: 'Virtual',
+    nota_minima: 70, evaluador_id: yoEv.id, hora_inicio: '08:00', hora_fin: '07:00' };
+  assert.equal((await admin(`/admin/programaciones/${progVariada.id}`, 'PUT', edit)).estado, 400, 'hora fin anterior');
+  edit.hora_fin = '10:00';
+  assert.equal((await admin(`/admin/programaciones/${progVariada.id}`, 'PUT', edit)).estado, 200, 'se edita aunque tenga calificados');
+  const editada = (await admin('/admin/programaciones')).datos.find((x) => x.id === progVariada.id);
+  assert.equal(editada.hora_inicio, '08:00'); assert.equal(editada.fecha, '2026-11-20');
+  const pdf2 = await admin(`/admin/programaciones/${progVariada.id}/evaluaciones.pdf?empresa=${perla}`);
+  assert.equal(pdf2.estado, 200);
+  fs.writeFileSync('/tmp/salidas/variada2.pdf', pdf2.datos);
+  assert.equal((await admin(`/admin/programaciones/${progVariada.id}`, 'DELETE')).estado, 400, 'sin confirmar no elimina');
+  assert.equal((await admin(`/admin/programaciones/${progVariada.id}?confirmar=1`, 'DELETE')).estado, 200, 'confirmado elimina');
+  assert.equal((await admin(`/admin/capacitaciones/${capVariada.id}`, 'DELETE')).estado, 200);
 });

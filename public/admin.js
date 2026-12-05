@@ -28,15 +28,19 @@ async function verProgramaciones(cuerpo, recargar) {
     tabla(['Fecha', 'Capacitación', 'Empresas', 'Avance', ''], datos.map((g) => [
       fechaCo(g.fecha),
       h('div', {}, h('strong', {}, g.titulo), h('div', { className: 'suave' },
-        `${g.instructor} · ${g.modalidad} · hasta ${fechaCo(g.fecha_limite)}${g.cerrada ? ' · CERRADA' : ''}`)),
+        `${g.instructor} · ${g.modalidad}${g.hora_inicio ? ` · ${g.hora_inicio} a ${g.hora_fin}` : ''} · hasta ${fechaCo(g.fecha_limite)}${g.cerrada ? ' · CERRADA' : ''}`)),
       (g.empresas || []).map((e) => e.nombre).join(', '),
       `${g.aprobados} de ${g.total} aprobados · ${g.pendientes} pendientes`,
       h('div', { className: 'acciones' },
         boton('Calificaciones', () => calificaciones(g, recargar), 'chico'),
         boton('Descargar registros', () => registro(g), 'chico principal'),
-        g.pendientes === g.total && boton('Eliminar', async () => {
-          if (!confirm(`¿Eliminar la programación "${g.titulo}"?`)) return;
-          await api(`/admin/programaciones/${g.id}`, 'DELETE');
+        boton('Editar', () => editarProgramacion(g, recargar), 'chico'),
+        boton('Eliminar', async () => {
+          const conNotas = g.pendientes !== g.total;
+          if (!confirm(conNotas
+            ? `"${g.titulo}" ya tiene empleados calificados. Si la eliminas se pierden TODAS sus calificaciones, firmas y PDF. ¿Eliminarla de todos modos?`
+            : `¿Eliminar la programación "${g.titulo}"?`)) return;
+          await api(`/admin/programaciones/${g.id}${conNotas ? '?confirmar=1' : ''}`, 'DELETE');
           avisar('Programación eliminada'); recargar();
         }, 'chico')),
     ]), 'Aún no has programado capacitaciones. Primero crea los empleados y una capacitación.'));
@@ -65,20 +69,46 @@ async function programar(recargar) {
   const activos = evaluadores.filter((x) => x.activo);
   const evaluador = lista(activos.map((x) => [x.id, x.nombre]), activos.find((x) => x.yo)?.id);
   const modalidad = lista([['Virtual', 'Virtual'], ['Presencial', 'Presencial'], ['Mixta', 'Mixta']]);
+  const desde = entrada({ type: 'time' }), hasta = entrada({ type: 'time' });
   const marcas = empresas.filter((e) => e.activa).map((e) => ({ id: e.id, ...casilla(`${e.tipo} ${e.nombre} (${e.empleados})`, false) }));
   const d = ventana('Programar capacitación', formulario([
     campo('Capacitación', cap),
     h('div', { className: 'rejilla' }, campo('Fecha de la capacitación', fecha), campo('Fecha límite para evaluar', limite),
-      campo('Evaluador', evaluador), campo('Modalidad', modalidad)),
+      campo('Evaluador', evaluador), campo('Modalidad', modalidad),
+      campo('Hora de inicio de la evaluación', desde), campo('Hora de fin de la evaluación', hasta)),
     h('fieldset', {}, h('legend', {}, 'Empresas convocadas (empleados activos)'),
       boton('Marcar todas', () => marcas.forEach((m) => { m.c.checked = true; }), 'chico'),
       h('div', { className: 'rejilla' }, marcas.map((m) => m.el))),
   ], 'Programar', async () => {
     await api('/admin/programaciones', 'POST', {
       capacitacion_id: cap.value, fecha: fecha.value, fecha_limite: limite.value, evaluador_id: evaluador.value,
-      modalidad: modalidad.value, empresas: marcas.filter((m) => m.c.checked).map((m) => m.id),
+      hora_inicio: desde.value, hora_fin: hasta.value, modalidad: modalidad.value, empresas: marcas.filter((m) => m.c.checked).map((m) => m.id),
     });
     d.close(); avisar('Capacitación programada'); recargar();
+  }));
+}
+
+async function editarProgramacion(g, recargar) {
+  const evaluadores = await api('/admin/evaluadores');
+  const titulo_ = entrada({ required: true, value: g.titulo });
+  const fecha = entrada({ type: 'date', required: true, value: g.fecha });
+  const limite = entrada({ type: 'date', required: true, value: g.fecha_limite });
+  const evaluador = lista(evaluadores.filter((x) => x.activo || x.id === g.evaluador_id).map((x) => [x.id, x.nombre]),
+    g.evaluador_id || evaluadores.find((x) => x.nombre === g.instructor)?.id);
+  const modalidad = lista([['Virtual', 'Virtual'], ['Presencial', 'Presencial'], ['Mixta', 'Mixta']], g.modalidad);
+  const desde = entrada({ type: 'time', value: g.hora_inicio || '' }), hasta = entrada({ type: 'time', value: g.hora_fin || '' });
+  const minima = entrada({ type: 'number', min: 0, max: 100, required: true, value: g.nota_minima });
+  const d = ventana('Editar programación', formulario([
+    campo('Tema', titulo_),
+    h('div', { className: 'rejilla' }, campo('Fecha de la capacitación', fecha), campo('Fecha límite para evaluar', limite),
+      campo('Evaluador', evaluador), campo('Modalidad', modalidad),
+      campo('Hora de inicio de la evaluación', desde), campo('Hora de fin de la evaluación', hasta),
+      campo('Nota mínima para aprobar', minima)),
+    h('p', { className: 'suave' }, 'Las preguntas no se pueden cambiar en una programación ya creada; para otras preguntas, programa de nuevo la capacitación. La fecha de la capacitación es la que aparece en el PDF.'),
+  ], 'Guardar', async () => {
+    await api(`/admin/programaciones/${g.id}`, 'PUT', { titulo: titulo_.value, fecha: fecha.value, fecha_limite: limite.value,
+      evaluador_id: evaluador.value, modalidad: modalidad.value, hora_inicio: desde.value, hora_fin: hasta.value, nota_minima: minima.value });
+    d.close(); avisar('Programación actualizada'); recargar();
   }));
 }
 
@@ -126,7 +156,11 @@ async function verCapacitaciones(cuerpo, recargar) {
   cuerpo.replaceChildren(
     titulo('Capacitaciones', boton('+ Nueva capacitación', () => editarCapacitacion(null, recargar), 'principal')),
     tabla(['Título', 'Horas', 'Preguntas', 'Nota mínima', ''], datos.map((c) => [c.titulo, String(c.duracion_horas),
-      String(c.preguntas.length), String(c.nota_minima), boton('Editar', () => editarCapacitacion(c, recargar), 'chico')])));
+      String(c.preguntas.length), String(c.nota_minima), h('div', { className: 'acciones' }, boton('Editar', () => editarCapacitacion(c, recargar), 'chico'),
+        boton('Eliminar', async () => {
+          if (!confirm(`¿Eliminar la capacitación "${c.titulo}"? Las ya programadas y sus registros no se afectan.`)) return;
+          await api(`/admin/capacitaciones/${c.id}`, 'DELETE'); avisar('Capacitación eliminada'); recargar();
+        }, 'chico'))])));
 }
 
 const TIPOS_PREGUNTA = [['unica', 'Opción múltiple (una respuesta)'], ['multiple', 'Selección múltiple (varias respuestas)'],
@@ -378,8 +412,8 @@ async function verEvaluadores(cuerpo, recargar) {
   cuerpo.replaceChildren(
     titulo('Administradores evaluadores', boton('+ Nuevo evaluador', () => editarEvaluador(null, recargar), 'principal')),
     h('p', { className: 'suave' }, 'Crean las capacitaciones y exámenes, los programan, califican y descargan los registros.'),
-    tabla(['Nombre', 'Usuario', 'Estado', ''], datos.map((x) => [
-      `${x.nombre}${x.yo ? ' (tú)' : ''}`, x.usuario, x.activo ? 'Activo' : 'Inactivo',
+    tabla(['Nombre', 'Usuario', 'Firma', 'Estado', ''], datos.map((x) => [
+      `${x.nombre}${x.yo ? ' (tú)' : ''}`, x.usuario, x.tiene_firma ? 'Cargada' : 'Falta', x.activo ? 'Activo' : 'Inactivo',
       boton('Editar', () => editarEvaluador(x, recargar), 'chico'),
     ])));
 }
@@ -389,13 +423,18 @@ function editarEvaluador(x, recargar) {
   const usuario = entrada({ required: true, value: x?.usuario || '', autocomplete: 'off' });
   const clave = entrada({ type: 'password', required: !x, minLength: 8, autocomplete: 'new-password' });
   const activo = casilla('Evaluador activo', x ? x.activo : true);
+  const firma = h('input', { type: 'file', accept: 'image/png,image/jpeg' });
+  const quitar = casilla('Quitar la firma cargada', false);
   const d = ventana(x ? 'Editar evaluador' : 'Nuevo evaluador', formulario([
     campo('Nombre completo (así aparece en los registros)', nombre), campo('Usuario', usuario),
     !x?.yo && campo(x ? 'Nueva contraseña (vacío para no cambiarla)' : 'Contraseña (mínimo 8 caracteres)', clave),
-    x && !x.yo && activo.el, h('br'),
+    x && !x.yo && activo.el,
+    campo(x?.tiene_firma ? 'Cambiar firma (ya tiene una)' : 'Firma del evaluador (foto o imagen con fondo blanco o transparente)', firma),
+    x?.tiene_firma && quitar.el, h('br'),
   ], 'Guardar', async () => {
     await api(x ? `/admin/evaluadores/${x.id}` : '/admin/evaluadores', x ? 'PUT' : 'POST', {
       nombre: nombre.value, usuario: usuario.value, clave: clave.value, activo: activo.c.checked,
+      firma: await leerLogo(firma.files[0]), quitar_firma: quitar.c.checked,
     });
     d.close(); avisar('Evaluador guardado');
     if (x?.yo) location.reload(); else recargar();
