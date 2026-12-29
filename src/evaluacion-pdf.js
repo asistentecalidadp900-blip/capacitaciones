@@ -51,8 +51,11 @@ function encabezado(doc, empresa) {
     escribir(doc, nombre, M + 10, y + (alto - h) / 2, IZQ - 20, { tam: 11, fuente: 'Helvetica-Bold', color: COLOR.azul, align: 'center' });
   }
   const centro = W - IZQ - DER - 16;
-  escribir(doc, 'EVALUACIÓN DE LA EFICACIA\nDE LA FORMACIÓN', M + IZQ + 8, y + alto / 2 - 24, centro,
-    { tam: 13, fuente: 'Helvetica-Bold', color: COLOR.azul, align: 'center', lineGap: 2 });
+  const titulo = (empresa.formato_titulo || 'EVALUACIÓN DE LA EFICACIA DE LA FORMACIÓN').toUpperCase();
+  const tamT = 13;
+  const hT = altoTexto(doc, titulo, centro, tamT, 'Helvetica-Bold');
+  escribir(doc, titulo, M + IZQ + 8, y + alto / 2 - 4 - hT / 2, centro,
+    { tam: tamT, fuente: 'Helvetica-Bold', color: COLOR.azul, align: 'center', lineGap: 2 });
   // Sin logo, el nombre ya aparece a la izquierda: aquí solo va el NIT
   const pie = [empresa.logo && nombre, empresa.nit && `NIT ${empresa.nit}`].filter(Boolean).join('  ·  ');
   escribir(doc, pie, M + IZQ + 8, y + alto / 2 + 14, centro,

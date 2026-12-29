@@ -397,17 +397,19 @@ function editarEmpresa(e, recargar) {
   const codigo = entrada({ value: e?.formato_codigo || '' });
   const version = entrada({ value: e?.formato_version || '' });
   const vigencia = entrada({ value: e?.formato_vigencia || '', placeholder: 'AAAA-MM-DD' });
+  const tituloFormato = entrada({ value: e?.formato_titulo || '', placeholder: 'Vacío = EVALUACIÓN DE LA EFICACIA DE LA FORMACIÓN', maxLength: 80 });
   const todas = casilla('Usar este código, versión y vigencia en todas las empresas', false);
   const logo = h('input', { type: 'file', accept: 'image/png,image/jpeg' });
   const activa = casilla('Empresa activa', e ? e.activa : true);
   const d = ventana(e ? 'Editar empresa' : 'Nueva empresa', formulario([
     h('div', { className: 'rejilla' }, campo('Tipo', tipo), campo('Nombre (sin el tipo)', nombre), campo('NIT', nit),
       campo('Código del formato', codigo), campo('Versión del formato', version), campo('Vigencia del formato', vigencia)),
+    campo('Nombre del formato (título del encabezado del PDF)', tituloFormato),
     campo(e?.tiene_logo ? 'Cambiar logo (ya tiene uno)' : 'Logo para el encabezado', logo), todas.el, activa.el,
   ], 'Guardar', async () => {
     await api(e ? `/admin/empresas/${e.id}` : '/admin/empresas', e ? 'PUT' : 'POST', {
       tipo: tipo.value, nombre: nombre.value, nit: nit.value, formato_codigo: codigo.value,
-      formato_version: version.value, formato_vigencia: vigencia.value, activa: activa.c.checked,
+      formato_version: version.value, formato_vigencia: vigencia.value, formato_titulo: tituloFormato.value, activa: activa.c.checked,
       logo: await leerLogo(logo.files[0]), aplicar_a_todas: todas.c.checked,
     });
     d.close(); avisar('Empresa guardada'); recargar();

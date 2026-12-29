@@ -49,7 +49,7 @@ r.put('/evaluadores/:id', async (req, res) => {
 
 // ---------- Empresas ----------
 r.get('/empresas', async (req, res) => {
-  res.json(await q(`SELECT e.id, e.tipo, e.nombre, e.nit, e.formato_codigo, e.formato_version, e.formato_vigencia,
+  res.json(await q(`SELECT e.id, e.tipo, e.nombre, e.nit, e.formato_codigo, e.formato_version, e.formato_vigencia, e.formato_titulo,
       e.activa, e.logo IS NOT NULL AS tiene_logo,
       (SELECT count(*)::int FROM empleado_empresa ee
         JOIN empleados p ON p.id = ee.empleado_id AND p.activo WHERE ee.empresa_id = e.id) AS empleados
@@ -78,7 +78,8 @@ async function aplicarATodas(b) {
 }
 r.post('/empresas', async (req, res) => {
   await q(`INSERT INTO empresas (tipo,nombre,nit,formato_codigo,formato_version,formato_vigencia,activa,logo)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [...datosEmpresa(req.body), datosLogo(req.body.logo)]);
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [...datosEmpresa(req.body), datosLogo(req.body.logo)])
+    .then(([f]) => q('UPDATE empresas SET formato_titulo=$1 WHERE id=$2', [texto(req.body.formato_titulo, 80), f.id]));
   await aplicarATodas(req.body);
   res.json({ ok: true });
 });
@@ -87,6 +88,7 @@ r.put('/empresas/:id', async (req, res) => {
     formato_vigencia=$6,activa=$7,logo=coalesce($8,logo) WHERE id=$9 RETURNING id`,
   [...datosEmpresa(req.body), datosLogo(req.body.logo), entero(req.params.id)]);
   exigir(filas.length, 'Empresa no encontrada', 404);
+  await q('UPDATE empresas SET formato_titulo=$1 WHERE id=$2', [texto(req.body.formato_titulo, 80), filas[0].id]);
   await aplicarATodas(req.body);
   res.json({ ok: true });
 });
